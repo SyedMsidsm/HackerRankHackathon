@@ -394,10 +394,10 @@ def compact(x):
     return json.dumps(x, ensure_ascii=False, separators=(",", ":"))
 
 
-def run_case(req, offline=False):
+def run_case(req, offline=False, fallback=False):
     bundle, perf, log = evidence(req)
     if offline:  # plumbing check only; never written to output.csv
-        proposal = {"allocations": bundle["reference_plan"], "rationale": "offline reference plan"}
+        proposal = {"allocations": bundle["reference_plan"], "rationale": "Code-computed reference plan; no model review for this request."}
         usage = {"calls": 0, "input_tokens": 0, "output_tokens": 0}
     else:
         usage = plan(req, bundle)
@@ -415,7 +415,7 @@ def run_case(req, offline=False):
            "comparisons_json": compact(comps),
            "evidence_refs_json": compact(evidence_refs(req, bundle, perf, proposal, metrics, allocations, comps)),
            "rationale": rationale}
-    if not offline:
+    if fallback or not offline:
         TRACES.mkdir(exist_ok=True)
         (TRACES / f"{req['case_id']}.json").write_text(json.dumps({
             "case_id": req["case_id"], "model": MODEL, "tool_calls": log, "evidence": bundle,
@@ -456,6 +456,8 @@ def main():
     ap.add_argument("--workers", type=int, default=16)
     ap.add_argument("--limit", type=int)
     ap.add_argument("--offline", action="store_true", help="no model calls; writes offline_check.csv")
+    ap.add_argument("--fallback", action="store_true",
+                    help="if a model call fails, use the code reference plan and say so in the rationale")
     args = ap.parse_args()
     load_env()
     reqs = tools.requests(args.input)[:args.limit]
@@ -478,7 +480,7 @@ def main():
             return run_case(req, args.offline)
         except Exception as e:  # keep going so one bad case does not lose the run
             print(f"FAILED {req['case_id']}: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
-            return None
+            return run_case(req, True, True) if args.fallback else None
 
     results = []
     with ThreadPoolExecutor(args.workers) as pool:
@@ -496,7 +498,10 @@ def main():
     print(f"wrote {len(results)} rows to {out}")
     if not args.offline and args.input == "marketing_requests.csv" and not args.limit:
         (CODE / "evaluation" / "usage_report.md").write_text(
-            usage_report([u for _, u in results], media, len(results)), encoding="utf-8", newline="\n")
+            usage_report([u for _, u in results], media, len(results))
+            + f"\nRequests planned by the model: {sum(1 for _, u in results if u['calls'])}. "
+              f"Code fallback without a model plan (model call failed, e.g. plan usage limit): "
+              f"{sum(1 for _, u in results if not u['calls'])}.\n", encoding="utf-8", newline="\n")
 
 
 if __name__ == "__main__":

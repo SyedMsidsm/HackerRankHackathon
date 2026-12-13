@@ -4,9 +4,8 @@ Set-Location $PSScriptRoot
 $env:PYTHONIOENCODING = 'utf-8'
 function Invoke-Step { python @args; if ($LASTEXITCODE -ne 0) { throw "failed: python $args" } }
 
-Invoke-Step code/main.py
-Invoke-Step code/main.py --input sample_marketing_requests.csv --out code/cache/sample_agent.csv
-Invoke-Step code/evaluation/main.py --samples code/cache/sample_agent.csv
+Invoke-Step code/main.py --fallback
+Invoke-Step code/evaluation/main.py
 
 if (Test-Path submission-stage) { Remove-Item submission-stage -Recurse -Force }
 New-Item -ItemType Directory submission-stage/evaluation, submission-stage/traces | Out-Null

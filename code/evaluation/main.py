@@ -93,8 +93,10 @@ def evaluate(req, row):
             elif req["objective"] == "max_confirmed_outcomes":
                 ok = p["value"] == outcomes
             else:
-                # signed per-ad values quoted in the question override the request column
-                values = [float(req["outcome_value_usd"] or 0)] + [float(x) for x in re.findall(r"\$(\d+(?:\.\d+)?)", req["question"])]
+                # signed per-ad values quoted in the question or ad_limit reason override the request column
+                lim = tools.ad_limit(sid, ad, req["as_of"])
+                text = req["question"] + " " + (lim["reason"] if lim and lim.get("reason") else "")
+                values = [float(req["outcome_value_usd"] or 0)] + [float(x) for x in re.findall(r"\$(\d+(?:\.\d+)?)", text)]
                 ok = any(abs(p["value"] - (outcomes * (v - float(req["incentive_cost_usd"] or 0)) - spend)) < 0.011
                          for v in values)
             if not ok:

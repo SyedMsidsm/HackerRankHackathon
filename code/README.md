@@ -2,12 +2,17 @@
 
 ## Setup
 
-Python 3.10+, `ffmpeg`/`ffprobe` on PATH (to sample video frames), and an Anthropic API key.
+Python 3.10+, `ffmpeg`/`ffprobe` on PATH (to sample video frames), and either an Anthropic API key or a logged-in Claude Code CLI
+(`claude auth login`).
 
     pip install -r code/requirements.txt
 
 Put the kickoff inputs in `dataset/` in the project root (beside the code). Set `ANTHROPIC_API_KEY` in the environment, or in a `.env`
 file at the repository root (never commit or zip it).
+
+With no key set, model calls go through `claude -p` with tools disabled (effort `low`), billed to the logged-in
+plan. `CAMPAIGN_MODEL` overrides the model (default `claude-sonnet-5-5`). Token counts from the CLI include its
+small fixed overhead, and the cost in the usage report is a list-price equivalent.
 
 ## Reproduce output.csv
 

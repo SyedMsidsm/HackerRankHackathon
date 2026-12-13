@@ -8,6 +8,7 @@ import csv
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -64,6 +65,45 @@ def client():
     return anthropic.Anthropic(max_retries=6, timeout=180)
 
 
+def has_key():
+    return bool(os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN"))
+
+
+def claude_cli():
+    """The Claude Code executable, used when no API key is set (bills the logged-in claude.ai plan)."""
+    shim = shutil.which("claude")
+    if not shim:
+        return None
+    exe = Path(shim).parent / "node_modules" / "@anthropic-ai" / "claude-code" / "bin" / "claude.exe"
+    return str(exe) if exe.exists() else shim
+
+
+def complete(system, content, max_tokens, effort):
+    """One model call -> (text, input_tokens, output_tokens)."""
+    if has_key():
+        msg = client().messages.create(model=MODEL, max_tokens=max_tokens, system=system,
+                                       messages=[{"role": "user", "content": content}],
+                                       extra_body={"output_config": {"effort": effort}})
+        text = "".join(b.text for b in msg.content if b.type == "text")
+        return text, msg.usage.input_tokens, msg.usage.output_tokens
+    # Instructions go in the message: multi-line command-line arguments are fragile on Windows.
+    message = {"role": "user", "content": [{"type": "text", "text": system}, *content]}
+    run = subprocess.run(
+        [claude_cli(), "-p", "--model", MODEL, "--effort", effort, "--input-format", "stream-json",
+         "--output-format", "stream-json", "--verbose", "--tools", "", "--setting-sources", "",
+         "--strict-mcp-config", "--no-session-persistence",
+         "--system-prompt", "Follow the instructions in the first text block exactly."],
+        input=json.dumps({"type": "user", "message": message}) + "\n", capture_output=True,
+        encoding="utf-8", timeout=300, cwd=tempfile.gettempdir())
+    events = [json.loads(x) for x in run.stdout.splitlines() if x.startswith("{")]
+    res = next((e for e in events if e.get("type") == "result"), None)
+    if res is None or res.get("is_error"):
+        raise RuntimeError(f"claude CLI failed: {(res or {}).get('result') or run.stderr[-300:]}")
+    u = res["usage"]
+    tin = sum(u.get(k) or 0 for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
+    return res["result"], tin, u["output_tokens"]
+
+
 def cached_call(path, system, content, max_tokens, parse, effort):
     """One model call, cached on disk by a hash of everything sent."""
     key = hashlib.sha256(json.dumps([MODEL, system, content, max_tokens, effort], sort_keys=True).encode()).hexdigest()
@@ -73,13 +113,10 @@ def cached_call(path, system, content, max_tokens, parse, effort):
             return hit
     tin = tout = calls = 0
     for attempt in range(3):
-        msg = client().messages.create(model=MODEL, max_tokens=max_tokens, system=system,
-                                       messages=[{"role": "user", "content": content}],
-                                       extra_body={"output_config": {"effort": effort}})
+        text, i, o = complete(system, content, max_tokens, effort)
         calls += 1
-        tin += msg.usage.input_tokens
-        tout += msg.usage.output_tokens
-        text = "".join(b.text for b in msg.content if b.type == "text")
+        tin += i
+        tout += o
         try:
             result = parse(text)
             break
@@ -206,7 +243,7 @@ def parse_json(text):
 
 def plan(req, bundle):
     content = [{"type": "text", "text": json.dumps(bundle, ensure_ascii=False, separators=(",", ":"))}]
-    return cached_call(CACHE / "plans" / f"{req['case_id']}.json", PLAN_SYSTEM, content, 8000, parse_json, "medium")
+    return cached_call(CACHE / "plans" / f"{req['case_id']}.json", PLAN_SYSTEM, content, 8000, parse_json, "low")
 
 
 def money(x):
@@ -391,7 +428,8 @@ def run_case(req, offline=False):
 def usage_report(plans, media, n):
     # USD per million tokens; override with PRICE_IN / PRICE_OUT.
     pin, pout = float(os.environ.get("PRICE_IN", 2)), float(os.environ.get("PRICE_OUT", 10))
-    lines = ["# Token usage and cost", "", f"Provider: Anthropic. Model: {MODEL}. Requests in run: {n}.",
+    lines = ["# Token usage and cost", "", f"Provider: Anthropic ({'API' if has_key() else 'Claude Code CLI, headless, on a claude.ai plan'}). "
+             f"Model: {MODEL}. Requests in run: {n}.",
              "Counts include cached responses, i.e. the cost of producing this output.csv from empty caches.",
              "", "| Stage | Model calls | Input tokens | Output tokens | Est. cost USD |", "|---|---|---|---|---|"]
     total = [0, 0, 0]
@@ -428,8 +466,8 @@ def main():
         out = CACHE / "offline_check.csv"
         CACHE.mkdir(exist_ok=True)
     else:
-        if not (os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN")):
-            sys.exit("Set ANTHROPIC_API_KEY in the environment or in a .env file at the repository root.")
+        if not (has_key() or claude_cli()):
+            sys.exit("Set ANTHROPIC_API_KEY (environment or .env), or install and log in to the claude CLI.")
         paths = sorted({p for r in reqs for p in campaign_media(r)})
         with ThreadPoolExecutor(args.workers) as pool:
             media = list(pool.map(describe_media, paths))

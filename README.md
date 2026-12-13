@@ -30,7 +30,7 @@ flowchart LR
 
 ## Quick start
 
-Needs Python 3.10+, `ffmpeg` and `ffprobe` on PATH, and an Anthropic API key for the model run.
+Needs Python 3.10+, `ffmpeg` and `ffprobe` on PATH, and, for the model run, an Anthropic API key or a logged-in Claude Code CLI (`claude auth login`).
 
 ```bash
 git clone https://github.com/SyedMsidsm/HackerRankHackathon.git
@@ -43,7 +43,7 @@ The dataset belongs to HackerRank and is not copied here. Get `dataset/` from th
 
 ```bash
 python code/test_samples.py          # no key needed
-echo "ANTHROPIC_API_KEY=your-key" > .env
+echo "ANTHROPIC_API_KEY=your-key" > .env   # or: claude auth login
 python code/main.py                  # writes output.csv
 python code/evaluation/main.py       # writes code/evaluation/evaluation.md
 ```
